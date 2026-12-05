@@ -10,9 +10,9 @@ Personal data breach checker — cek apakah **data lo sendiri** bocor atau nggak
 | Fitur | Fungsi | Butuh API key |
 |---|---|---|
 | `email <addr>` | Cek email multi-sumber: **LeakCheck Public + XposedOrNot** (langsung jalan) + HIBP (opsional) | ❌ keyless |
-| `phone <num>` | Validasi dalem lokal: carrier, region, tipe nomor, format internasional + cek breach (HIBP opsional) | ❌ keyless |
+| `phone <num>` | Cek breach by nomor HP via **LeakCheck Public** + analisis lokal: carrier, region, tipe nomor, field bocor | ❌ keyless |
 | `password <pw>` | Cek password via Pwned Passwords k-anonymity (hash lokal, pw nggak pernah dikirim) | ❌ |
-| `nik <nik>` | Validasi mendalam NIK: 16 digit, kode 38 provinsi, decode tanggal lahir/jenis kelamin, deteksi NIK fiktif/template | ❌ |
+| `nik <nik>` | Validasi mendalam NIK: 16 digit, decode provinsi/**kabupaten/kota/kecamatan** (7.277 kecamatan Kemendagri), ttl & jenis kelamin, deteksi NIK fiktif | ❌ |
 | `file <path>` | Batch check email + nomor + NIK dari file | ❌ keyless |
 
 ## Install
@@ -32,8 +32,9 @@ python app.py
 Buka **http://localhost:8787** — ada UI lengkap:
 
 - Tab **Email / No. HP / Password / NIK / Batch File**
-- **Email jalan tanpa API key** — dicek ke LeakCheck Public API + XposedOrNot (sumber breach publik gratis), HIBP jadi opsional
-- **Phone** — analisis lokal: carrier (Telkomsel/Indosat/dll), region, tipe nomor, link cepat (WhatsApp/Google/Telegram)
+- **Email & No. HP jalan tanpa API key** — dicek ke LeakCheck Public API + XposedOrNot (sumber breach publik gratis), HIBP jadi opsional
+- **Phone** — cek breach by nomor (628xx) + analisis lokal: carrier (Telkomsel/Indosat/dll), region, tipe nomor, field bocor, link cepat (WhatsApp/Google/Telegram)
+- **NIK deep decode** — dataset Kemendagri 7.277 kecamatan: nama provinsi + kabupaten/kota + kecamatan + ttl + jenis kelamin + deteksi fiktif
 - Tombol **⚙ Settings** buat simpen API key (HIBP opsional + AI) — disimpan lokal di `settings.json`, nggak ikut ke git
 - Tombol **✨ Analisis dengan AI** — hasil cek dikirim ke AI (Google Gemini atau OpenAI-compatible: OpenAI, DeepSeek, local, dll) buat dapetin penjelasan bahaya + langkah perbaikan
 
@@ -77,9 +78,10 @@ setx HIBP_API_KEY xxxxx
 
 - Panjang tepat 16 digit angka
 - Kode provinsi valid (38 provinsi terdaftar Kemendagri)
-- Decode posisi 5-6 (kecamatan), 7-12 (tanggal lahir + jenis kelamin via offset 40)
+- **Decode nama wilayah lengkap** dari dataset Kemendagri: kabupaten/kota + kecamatan (7.277 kecamatan, `data/wilayah.csv`)
+- Decode posisi 7-12 (tanggal lahir + jenis kelamin via offset 40)
 - Tanggal lahir valid secara kalender, umur wajar
-- Heuristik deteksi NIK fiktif (digit berulang, pola template)
+- Heuristik deteksi NIK fiktif (digit berulang, pola template, kode kecamatan nggak ada di dataset)
 - **Bukan** verifikasi keaslian terhadap Dukcapil — tidak ada API publiknya
 
 ## License

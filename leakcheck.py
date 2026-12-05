@@ -16,6 +16,7 @@ Subcommands:
 """
 
 import argparse
+import csv
 import datetime
 import hashlib
 import os
@@ -60,6 +61,21 @@ NUMBER_TYPES = {
 }
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+# --- Kemendagri region dataset (7,277 kecamatan) ---
+_WILAYAH = None
+
+
+def load_wilayah():
+    global _WILAYAH
+    if _WILAYAH is None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "wilayah.csv")
+        _WILAYAH = {}
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                for row in csv.DictReader(f):
+                    _WILAYAH[row["kode"]] = row
+    return _WILAYAH
 
 
 # ---------------------------------------------------------------- HIBP (optional)
@@ -204,11 +220,30 @@ def phone_info(e164: str) -> dict:
 def check_phone(raw: str, hibp_key=""):
     e164 = normalize_phone(raw)
     out = {"normalized": e164, "info": phone_info(e164), "breaches": [],
-           "providers_ok": [], "errors": []}
+           "providers_ok": [], "errors": [], "fields": []}
+    seen = set()
+
+    # LeakCheck public: keyless, accepts digits-only E.164 (no '+')
+    try:
+        lc = leakcheck_public(e164.lstrip("+"))
+        out["providers_ok"].append("LeakCheck")
+        out["fields"] = lc.get("fields", [])
+        for s in lc.get("sources", []):
+            key = s.get("name", "?")
+            if key not in seen:
+                seen.add(key)
+                out["breaches"].append({"name": key, "source": "LeakCheck", "date": s.get("date", "")})
+    except Exception as e:
+        out["errors"].append(f"LeakCheck: {e}")
+
+    time.sleep(1.05)  # LeakCheck public: 1 req/s
+
     if hibp_key or os.environ.get("HIBP_API_KEY"):
         try:
-            names = hibp_breaches(e164, hibp_key)
-            out["breaches"] = [{"name": n, "source": "HIBP"} for n in names]
+            for n in hibp_breaches(e164, hibp_key):
+                if n not in seen:
+                    seen.add(n)
+                    out["breaches"].append({"name": n, "source": "HIBP"})
             out["providers_ok"].append("HIBP")
         except Exception as e:
             out["errors"].append(f"HIBP: {e}")
@@ -233,6 +268,17 @@ def validate_nik(nik: str) -> dict:
         result["info"]["provinsi"] = prov_name
         result["info"]["kabupaten_kota_kode"] = kab_code
         result["info"]["kecamatan_kode"] = kec_code
+
+    w = load_wilayah().get(kec_code)
+    if w:
+        result["info"]["provinsi"] = w["provinsi"]
+        result["info"]["kabupaten_kota"] = w["kabupaten"]
+        result["info"]["kecamatan"] = w["kecamatan"]
+    elif prov_name:
+        result["warnings"].append(
+            f"Kode kecamatan '{kec_code}' tidak ada di dataset Kemendagri 2022"
+            " - bisa kecamatan baru atau NIK fiktif"
+        )
 
     dd, mm, yy = int(nik[6:8]), int(nik[8:10]), int(nik[10:12])
     gender = "Laki-laki"
@@ -321,10 +367,19 @@ def cmd_phone(args):
         print(f"  {'carrier':22}: {info['carrier']}")
         print(f"  {'format internasional':22}: {info['international']}")
     if out["breaches"]:
-        print(f"  [!!!] KENA breach: {', '.join(b['name'] for b in out['breaches'])}")
+        print(f"  [!!!] KENA di {len(out['breaches'])} breach (sumber: {', '.join(out['providers_ok'])}):")
+        for b in out["breaches"][:15]:
+            date = f" ({b['date']})" if b.get("date") else ""
+            print(f"        - {b['name']} [{b['source']}]{date}")
+        if len(out["breaches"]) > 15:
+            print(f"        ... dan {len(out['breaches']) - 15} lainnya")
+        if out.get("fields"):
+            print(f"  Field bocor: {', '.join(out['fields'])}")
     else:
-        hint = " (HIBP_API_KEY belum diset - cek breach dilewati)" if not out["providers_ok"] else ""
+        hint = " (LeakCheck/HIBP gagal: " + "; ".join(out["errors"]) + ")" if out["errors"] else ""
         print(f"  [OK]  Tidak ditemukan di breach yang dicek{hint}")
+    for e in out["errors"]:
+        print(f"  [!] {e}")
 
 
 def cmd_password(args):

@@ -139,6 +139,7 @@ def check():
                 breaches=out["breaches"],
                 providers_ok=out["providers_ok"],
                 source_errors=out["errors"],
+                fields=out["fields"],
             )
 
         elif kind == "password":

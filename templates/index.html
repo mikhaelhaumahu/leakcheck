@@ -198,7 +198,7 @@ const placeholders = {
 };
 const hints = {
   email: "Keyless — langsung jalan. Dicek ke LeakCheck + XposedOrNot (publik), + HIBP kalau key diisi di Settings ⚙",
-  phone: "Keyless — validasi dalem lokal (carrier, region, tipe nomor). Cek breach butuh HIBP key (opsional).",
+  phone: "Keyless — validasi dalem lokal (carrier, region, tipe nomor) + cek breach via LeakCheck publik. Field bocor kelihatan.",
   password: "Aman: cuma 5 digit hash pertama yang dikirim ke HIBP, password utuh nggak pernah keluar dari mesin lo.",
   nik: "Validasi struktur 16 digit, kode wilayah 38 provinsi, decode ttl & jenis kelamin, deteksi NIK fiktif.",
   file: "Satu entri per baris: email, nomor HP, atau NIK 16 digit. Bisa campur."
@@ -271,6 +271,8 @@ function breachList(breaches) {
 
 function sourceLine(r) {
   let html = "";
+  if (r.fields && r.fields.length)
+    html += `<div class="kv" style="font-size:12px">Field bocor: <b>${esc(r.fields.join(", "))}</b></div>`;
   if (r.providers_ok && r.providers_ok.length)
     html += `<div class="kv" style="font-size:12px">Sumber dicek: <b>${esc(r.providers_ok.join(", "))}</b></div>`;
   if (r.source_errors && r.source_errors.length)
@@ -319,7 +321,8 @@ function renderResult(r) {
   } else if (r.type === "nik") {
     const i = r.info || {};
     let rows = "";
-    if (i.provinsi) rows += `<div class="kv">Provinsi: <b>${esc(i.provinsi)}</b> &nbsp; Kode kab: <b>${esc(i.kabupaten_kota_kode||"-")}</b> &nbsp; Kode kec: <b>${esc(i.kecamatan_kode||"-")}</b></div>`;
+    if (i.provinsi) rows += `<div class="kv">Provinsi: <b>${esc(i.provinsi)}</b>${i.kabupaten_kota ? ` &nbsp; Kab/Kota: <b>${esc(i.kabupaten_kota)}</b>` : ""}${i.kecamatan ? ` &nbsp; Kecamatan: <b>${esc(i.kecamatan)}</b>` : ""}</div>`;
+    if (i.kabupaten_kota_kode && !i.kabupaten_kota) rows += `<div class="kv">Kode kab: <b>${esc(i.kabupaten_kota_kode)}</b> &nbsp; Kode kec: <b>${esc(i.kecamatan_kode||"-")}</b></div>`;
     if (i.tanggal_lahir) rows += `<div class="kv">Tanggal lahir: <b>${esc(i.tanggal_lahir)}</b> (${esc(i.umur||"?")} th) &nbsp; Jenis kelamin: <b>${esc(i.jenis_kelamin||"-")}</b></div>`;
     const badge = r.valid ? `<span class="badge ok">VALID</span>` : `<span class="badge bad">TIDAK VALID</span>`;
     let extra = "";
@@ -327,7 +330,7 @@ function renderResult(r) {
     if (r.warnings.length) extra += r.warnings.map(w => `<div class="kv" style="color:var(--amber)">⚠ ${esc(w)}</div>`).join("");
     html = `${badge} <b>${esc(r.value)}</b>${rows ? "<br>" + rows : ""}${extra}
       <div class="hint" style="margin-top:8px">Catatan: verifikasi struktur + wilayah saja, bukan cek ke Dukcapil.</div>`;
-    plain = `NIK: ${r.value}\nStatus: ${r.valid ? "struktur VALID" : "TIDAK VALID"}\nProvinsi: ${i.provinsi||"-"}\nLahir: ${i.tanggal_lahir||"-"} (${i.jenis_kelamin||"-"}), umur ${i.umur||"?"} th\nErrors: ${(r.errors||[]).join("; ")||"-"}\nWarnings: ${(r.warnings||[]).join("; ")||"-"}`;
+    plain = `NIK: ${r.value}\nStatus: ${r.valid ? "struktur VALID" : "TIDAK VALID"}\nWilayah: ${i.provinsi||"-"} / ${i.kabupaten_kota||i.kabupaten_kota_kode||"-"} / ${i.kecamatan||i.kecamatan_kode||"-"}\nLahir: ${i.tanggal_lahir||"-"} (${i.jenis_kelamin||"-"}), umur ${i.umur||"?"} th\nErrors: ${(r.errors||[]).join("; ")||"-"}\nWarnings: ${(r.warnings||[]).join("; ")||"-"}`;
   }
   lastResultText = plain;
   document.getElementById("result").style.display = "block";
