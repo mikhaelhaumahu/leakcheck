@@ -121,6 +121,29 @@ def leakcheck_public(query):
     }
 
 
+def leakcheck_pro(query, api_key, limit=100):
+    """LeakCheck Pro API v2 - full breach records. Requires paid API key."""
+    r = requests.get(
+        f"https://leakcheck.io/api/v2/query/{urllib.parse.quote(query)}",
+        params={"limit": limit, "offset": 0},
+        headers={"X-API-Key": api_key, "Accept": "application/json", "user-agent": UA},
+        timeout=45,
+    )
+    if r.status_code in (401, 403):
+        raise ValueError("LeakCheck Pro API key ditolak")
+    if r.status_code == 429:
+        raise ValueError("LeakCheck Pro rate limited")
+    r.raise_for_status()
+    data = r.json()
+    if not data.get("success"):
+        raise ValueError(str(data.get("error", "LeakCheck Pro error")))
+    return {
+        "found": data.get("found", 0),
+        "quota": data.get("quota"),
+        "rows": data.get("result", []),
+    }
+
+
 def xposedornot(email):
     """XposedOrNot check-email - no key. Returns list of breach names."""
     r = requests.get(

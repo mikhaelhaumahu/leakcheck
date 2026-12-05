@@ -74,6 +74,14 @@ setx HIBP_API_KEY xxxxx
 
 > Di mode web app, key cukup dimasukkan lewat tombol ⚙ Settings.
 
+## Lihat data asli (opsional, berbayar)
+
+API publik **tidak pernah** mengembalikan nilai data (nama, password, alamat) — hanya nama breach + daftar field. Untuk melihat **record asli**:
+
+1. Berlangganan **LeakCheck Pro** (mulai $9.99/bln) di https://leakcheck.io
+2. Masukkan API key-nya di ⚙ Settings → field **LeakCheck Pro API Key**
+3. Hasil cek email/HP akan menampilkan blok **📄 DATA ASLI** — tiap record lengkap dengan sumber breach + tanggal, password otomatis di-mask (klik "tampil" untuk reveal), plus sisa kuota API
+
 ## NIK validation — apa yang dicek
 
 - Panjang tepat 16 digit angka

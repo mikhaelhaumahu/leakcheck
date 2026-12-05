@@ -13,6 +13,7 @@ from flask import Flask, jsonify, render_template, request
 from leakcheck import (
     EMAIL_RE,
     check_phone,
+    leakcheck_pro,
     multi_check_email,
     pwned_password,
     validate_nik,
@@ -24,6 +25,7 @@ SETTINGS_PATH = os.path.join(BASE_DIR, "settings.json")
 
 DEFAULT_SETTINGS = {
     "hibp_key": "",
+    "leakcheck_pro_key": "",
     "ai_provider": "gemini",
     "ai_key": "",
     "ai_model": "",
@@ -91,8 +93,9 @@ def index():
 @app.get("/api/settings")
 def get_settings():
     s = load_settings()
-    s["ai_key"] = "***" if s["ai_key"] else ""
-    s["hibp_key"] = "***" if s["hibp_key"] else ""
+    for k in ("ai_key", "hibp_key", "leakcheck_pro_key"):
+        if s.get(k):
+            s[k] = "***"
     return jsonify(s)
 
 
@@ -100,10 +103,9 @@ def get_settings():
 def post_settings():
     incoming = request.get_json(force=True)
     current = load_settings()
-    if incoming.get("ai_key") == "***":
-        incoming["ai_key"] = current["ai_key"]
-    if incoming.get("hibp_key") == "***":
-        incoming["hibp_key"] = current["hibp_key"]
+    for k in ("ai_key", "hibp_key", "leakcheck_pro_key"):
+        if incoming.get(k) == "***":
+            incoming[k] = current.get(k, "")
     save_settings({**DEFAULT_SETTINGS, **incoming})
     return jsonify({"ok": True})
 
@@ -129,6 +131,15 @@ def check():
                 source_errors=out["errors"],
                 fields=out["fields"],
             )
+            pro_key = settings.get("leakcheck_pro_key", "")
+            if pro_key:
+                try:
+                    pro = leakcheck_pro(addr, pro_key)
+                    result["records"] = pro["rows"]
+                    result["quota"] = pro["quota"]
+                    result.setdefault("providers_ok", []).append("LeakCheck Pro")
+                except Exception as e:
+                    result.setdefault("source_errors", []).append(f"LeakCheck Pro: {e}")
 
         elif kind == "phone":
             out = check_phone(value, settings["hibp_key"])
@@ -141,6 +152,15 @@ def check():
                 source_errors=out["errors"],
                 fields=out["fields"],
             )
+            pro_key = settings.get("leakcheck_pro_key", "")
+            if pro_key:
+                try:
+                    pro = leakcheck_pro(out["normalized"].lstrip("+"), pro_key)
+                    result["records"] = pro["rows"]
+                    result["quota"] = pro["quota"]
+                    result.setdefault("providers_ok", []).append("LeakCheck Pro")
+                except Exception as e:
+                    result.setdefault("source_errors", []).append(f"LeakCheck Pro: {e}")
 
         elif kind == "password":
             count = pwned_password(value)

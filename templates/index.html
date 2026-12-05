@@ -159,6 +159,10 @@
       <input type="password" id="sHibp" placeholder="haveibeenpwned.com/API/Key">
     </div>
     <div class="field">
+      <label>LeakCheck Pro API Key <span style="color:var(--muted);font-weight:400">(opsional — $9.99/bln, buat lihat DATA ASLI record: nama, password, alamat)</span></label>
+      <input type="password" id="sLeakPro" placeholder="leakcheck.io — Pro plan">
+    </div>
+    <div class="field">
       <label>AI Provider</label>
       <select id="sProvider" onchange="providerChanged()">
         <option value="gemini">Google Gemini</option>
@@ -269,6 +273,43 @@ function breachList(breaches) {
   }).join("")}${rest > 0 ? `<li style="color:var(--muted)">… dan ${rest} breach lainnya</li>` : ""}</ul>`;
 }
 
+function maskPw(v) {
+  v = String(v);
+  return v.length <= 2 ? "••" : v.slice(0, 2) + "•".repeat(Math.min(v.length - 2, 14));
+}
+function revealPw(a) {
+  const b = a.previousElementSibling;
+  b.textContent = b.dataset.v;
+  a.remove();
+}
+
+function recordsBlock(r) {
+  if (!r.records || !r.records.length) return "";
+  const SKIP = ["source", "fields", "collected"];
+  let html = `<div class="kv" style="margin-top:12px;color:var(--green)">
+    <b>📄 DATA ASLI: ${r.records.length} record</b> (LeakCheck Pro${r.quota != null ? `, sisa kuota ${r.quota}` : ""})</div>`;
+  html += r.records.slice(0, 100).map((rec, i) => {
+    const src = rec.source || {};
+    const kv = Object.entries(rec)
+      .filter(([k]) => !SKIP.includes(k))
+      .map(([k, v]) => {
+        const val = String(v ?? "");
+        if (!val) return "";
+        const isPw = /pass/i.test(k);
+        if (isPw) {
+          return `<div class="kv" style="font-size:12.5px">${esc(k)}: <b data-v="${esc(val)}">${esc(maskPw(val))}</b>
+            <a href="#" onclick="revealPw(this);return false" style="color:var(--blue);font-size:11px">tampil</a></div>`;
+        }
+        return `<div class="kv" style="font-size:12.5px">${esc(k)}: <b>${esc(val)}</b></div>`;
+      }).join("");
+    const when = src.breach_date || rec.collected || "";
+    return `<div style="border-top:1px solid var(--border);padding-top:8px;margin-top:8px">
+      <div style="font-size:12px;color:var(--blue);font-weight:600">#${i + 1} ${esc(src.name || "?")} <span style="color:var(--muted);font-weight:400">${esc(when)}</span></div>
+      ${kv || `<div class="kv" style="font-size:12px">(record tanpa field tambahan)</div>`}</div>`;
+  }).join("");
+  return html;
+}
+
 function sourceLine(r) {
   let html = "";
   if (r.fields && r.fields.length)
@@ -300,13 +341,21 @@ function renderResult(r) {
       html = `<span class="badge bad">KENA</span>
         <b>${esc(target)}</b> ditemukan di <b>${r.breaches.length}</b> breach:
         ${breachList(r.breaches)}
-        ${infoRows}${sourceLine(r)}`;
+        ${infoRows}${recordsBlock(r)}${sourceLine(r)}`;
       const bnames = r.breaches.slice(0, 50).map(b => `${b.name} (${b.source})`).join(", ");
       plain = `${label}: ${target}\nStatus: KENA ${r.breaches.length} breach\nBreach (max 50): ${bnames}${r.breaches.length > 50 ? ", ..." : ""}\nSumber dicek: ${(r.providers_ok||[]).join(", ")}`;
+      if (r.records && r.records.length) {
+        plain += `\n\nData asli (${r.records.length} record):\n` + r.records.slice(0, 20).map(rec => {
+          const src = rec.source || {};
+          const kv = Object.entries(rec).filter(([k]) => !["source","fields","collected"].includes(k))
+            .map(([k, v]) => `${k}=${/pass/i.test(k) ? "[redacted]" : v}`).join(", ");
+          return `- ${src.name || "?"} (${src.breach_date || rec.collected || "?"}): ${kv}`;
+        }).join("\n") + (r.records.length > 20 ? "\n..." : "");
+      }
       if (r.type === "phone" && r.info) plain += `\nCarrier: ${r.info.carrier}, region: ${r.info.region}, tipe: ${r.info.type}`;
     } else {
       html = `<span class="badge ok">AMAN</span> <b>${esc(target)}</b> — tidak ditemukan di breach yang dicek.
-        ${infoRows}${sourceLine(r)}`;
+        ${infoRows}${recordsBlock(r)}${sourceLine(r)}`;
       plain = `${label}: ${target}\nStatus: tidak ditemukan di breach (dicek: ${(r.providers_ok||[]).join(", ") || "-"})`;
       if (r.type === "phone" && r.info) plain += `\nCarrier: ${r.info.carrier}, region: ${r.info.region}, tipe: ${r.info.type}, valid: ${r.info.valid}`;
     }
@@ -397,6 +446,7 @@ async function doAI() {
 async function openSettings() {
   const s = await (await fetch("/api/settings")).json();
   document.getElementById("sHibp").value = s.hibp_key || "";
+  document.getElementById("sLeakPro").value = s.leakcheck_pro_key || "";
   document.getElementById("sProvider").value = s.ai_provider || "gemini";
   document.getElementById("sAiKey").value = s.ai_key || "";
   document.getElementById("sModel").value = s.ai_model || "";
@@ -414,6 +464,7 @@ function providerChanged() {
 async function saveSettings() {
   const payload = {
     hibp_key: document.getElementById("sHibp").value.trim(),
+    leakcheck_pro_key: document.getElementById("sLeakPro").value.trim(),
     ai_provider: document.getElementById("sProvider").value,
     ai_key: document.getElementById("sAiKey").value.trim(),
     ai_model: document.getElementById("sModel").value.trim(),
