@@ -140,6 +140,14 @@
     <button class="ai-btn" id="aiBtn" onclick="doAI()">✨ Analisis dengan AI</button>
   </div>
   <div id="aiOut"></div>
+
+  <div class="hint" style="text-align:center;margin-top:28px;border-top:1px solid var(--border);padding-top:14px">
+    Sumber breach publik:
+    <a href="https://leakcheck.io" target="_blank" style="color:var(--blue)">Powered by LeakCheck</a> ·
+    <a href="https://xposedornot.com" target="_blank" style="color:var(--blue)">XposedOrNot</a> ·
+    <a href="https://haveibeenpwned.com" target="_blank" style="color:var(--blue)">Have I Been Pwned</a>
+    <br>Tool lokal — cek data milikmu sendiri.
+  </div>
 </div>
 
 <!-- Settings modal -->
@@ -147,7 +155,7 @@
   <div class="modal">
     <h2>⚙ Settings</h2>
     <div class="field">
-      <label>HIBP API Key (untuk cek email & nomor HP)</label>
+      <label>HIBP API Key <span style="color:var(--muted);font-weight:400">(opsional — nambah sumber HIBP; email tetap jalan tanpa ini)</span></label>
       <input type="password" id="sHibp" placeholder="haveibeenpwned.com/API/Key">
     </div>
     <div class="field">
@@ -189,8 +197,8 @@ const placeholders = {
   nik: "3201012501900001"
 };
 const hints = {
-  email: "Butuh HIBP API key (Settings ⚙) — gratis di haveibeenpwned.com/API/Key",
-  phone: "Format bebas (08xx / 62xx), otomatis dinormalisasi. Butuh HIBP API key.",
+  email: "Keyless — langsung jalan. Dicek ke LeakCheck + XposedOrNot (publik), + HIBP kalau key diisi di Settings ⚙",
+  phone: "Keyless — validasi dalem lokal (carrier, region, tipe nomor). Cek breach butuh HIBP key (opsional).",
   password: "Aman: cuma 5 digit hash pertama yang dikirim ke HIBP, password utuh nggak pernah keluar dari mesin lo.",
   nik: "Validasi struktur 16 digit, kode wilayah 38 provinsi, decode ttl & jenis kelamin, deteksi NIK fiktif.",
   file: "Satu entri per baris: email, nomor HP, atau NIK 16 digit. Bisa campur."
@@ -251,19 +259,54 @@ function showError(msg) {
   document.getElementById("aiRow").style.display = "none";
 }
 
+function breachList(breaches) {
+  const cap = 40;
+  const shown = breaches.slice(0, cap);
+  const rest = breaches.length - shown.length;
+  return `<ul class="breach-list">${shown.map(b => {
+    const meta = [b.source, b.date].filter(Boolean).join(", ");
+    return `<li>${esc(b.name)} <span style="color:var(--muted)">— ${esc(meta)}</span></li>`;
+  }).join("")}${rest > 0 ? `<li style="color:var(--muted)">… dan ${rest} breach lainnya</li>` : ""}</ul>`;
+}
+
+function sourceLine(r) {
+  let html = "";
+  if (r.providers_ok && r.providers_ok.length)
+    html += `<div class="kv" style="font-size:12px">Sumber dicek: <b>${esc(r.providers_ok.join(", "))}</b></div>`;
+  if (r.source_errors && r.source_errors.length)
+    html += `<div class="kv" style="font-size:12px;color:var(--amber)">⚠ ${esc(r.source_errors.join(" | "))}</div>`;
+  return html;
+}
+
 function renderResult(r) {
   let html = "", plain = "";
   if (r.type === "email" || r.type === "phone") {
     const label = r.type === "email" ? "Email" : "Nomor HP";
     const target = r.normalized || r.value;
+    let infoRows = "";
+    if (r.type === "phone" && r.info && Object.keys(r.info).length) {
+      infoRows = `
+        <div class="kv">Carrier: <b>${esc(r.info.carrier)}</b> &nbsp; Region: <b>${esc(r.info.region)}</b> &nbsp; Tipe: <b>${esc(r.info.type)}</b></div>
+        <div class="kv">Format: <b>${esc(r.info.international)}</b></div>
+        <div class="kv" style="margin-top:6px">
+          <a href="https://wa.me/${esc((r.normalized||"").replace(/\+/g,""))}" target="_blank" style="color:var(--green)">WhatsApp</a> ·
+          <a href="https://www.google.com/search?q=%22${encodeURIComponent(r.normalized||r.value)}%22" target="_blank" style="color:var(--blue)">Google dork</a> ·
+          <a href="https://www.google.com/search?q=site%3At.me+%22${encodeURIComponent((r.normalized||r.value).replace(/\+/g,""))}%22" target="_blank" style="color:var(--blue)">Telegram</a>
+        </div>`;
+    }
     if (r.pwned) {
       html = `<span class="badge bad">KENA</span>
         <b>${esc(target)}</b> ditemukan di <b>${r.breaches.length}</b> breach:
-        <ul class="breach-list">${r.breaches.map(b => `<li>${esc(b)}</li>`).join("")}</ul>`;
-      plain = `${label}: ${target}\nStatus: KENA ${r.breaches.length} breach\nBreach: ${r.breaches.join(", ")}`;
+        ${breachList(r.breaches)}
+        ${infoRows}${sourceLine(r)}`;
+      const bnames = r.breaches.slice(0, 50).map(b => `${b.name} (${b.source})`).join(", ");
+      plain = `${label}: ${target}\nStatus: KENA ${r.breaches.length} breach\nBreach (max 50): ${bnames}${r.breaches.length > 50 ? ", ..." : ""}\nSumber dicek: ${(r.providers_ok||[]).join(", ")}`;
+      if (r.type === "phone" && r.info) plain += `\nCarrier: ${r.info.carrier}, region: ${r.info.region}, tipe: ${r.info.type}`;
     } else {
-      html = `<span class="badge ok">AMAN</span> <b>${esc(target)}</b> — tidak ditemukan di breach yang diketahui HIBP.`;
-      plain = `${label}: ${target}\nStatus: tidak ditemukan di breach HIBP`;
+      html = `<span class="badge ok">AMAN</span> <b>${esc(target)}</b> — tidak ditemukan di breach yang dicek.
+        ${infoRows}${sourceLine(r)}`;
+      plain = `${label}: ${target}\nStatus: tidak ditemukan di breach (dicek: ${(r.providers_ok||[]).join(", ") || "-"})`;
+      if (r.type === "phone" && r.info) plain += `\nCarrier: ${r.info.carrier}, region: ${r.info.region}, tipe: ${r.info.type}, valid: ${r.info.valid}`;
     }
   } else if (r.type === "password") {
     if (r.pwned) {
@@ -305,20 +348,26 @@ async function doFile() {
       if (x.type === "nik") {
         status = x.valid ? `<span class="badge ok">VALID</span>` : `<span class="badge bad">INVALID</span>`;
         detail = `${esc(x.info?.provinsi || "")} ${esc(x.info?.tanggal_lahir || "")}`;
+      } else if (x.type === "phone" && x.info) {
+        status = x.pwned ? `<span class="badge bad">KENA</span>` : `<span class="badge ok">AMAN</span>`;
+        detail = `${esc(x.info.carrier || "")} ${esc(x.info.region || "")} ${esc(x.info.type || "")}`;
       } else {
         status = x.error ? `<span class="badge warn">ERR</span>`
           : x.pwned ? `<span class="badge bad">KENA</span>` : `<span class="badge ok">AMAN</span>`;
         detail = x.error ? esc(x.error)
-          : x.pwned ? esc((x.breaches||[]).join(", ")) : "";
+          : x.pwned ? esc((x.breaches||[]).map(b => b.name || b).join(", ")) : "";
       }
       return `<tr><td>${x.type.toUpperCase()}</td><td>${esc(x.value)}</td><td>${status}</td><td>${detail}</td></tr>`;
     }).join("");
     let html = `<b>Hasil batch: ${j.results.length} entri</b>`;
-    if (j.skipped_hibp) html += `<div class="hint" style="color:var(--amber)">⚠ HIBP API key belum diisi — cek email/nomor dilewati, NIK tetap divalidasi.</div>`;
     html += `<table class="batch"><tr><th>Tipe</th><th>Nilai</th><th>Status</th><th>Detail</th></tr>${rows}</table>`;
-    lastResultText = j.results.map(x =>
-      `${x.type}: ${x.value} -> ${x.error ? "error: " + x.error : (x.valid !== undefined ? (x.valid ? "VALID " + (x.info?.provinsi||"") : "INVALID") : (x.pwned ? "KENA " + (x.breaches||[]).join(", ") : "AMAN"))}`
-    ).join("\n");
+    lastResultText = j.results.map(x => {
+      if (x.error) return `${x.type}: ${x.value} -> error: ${x.error}`;
+      if (x.valid !== undefined)
+        return `NIK: ${x.value} -> ${x.valid ? "VALID " + (x.info?.provinsi||"") : "INVALID: " + (x.errors||[]).join("; ")}`;
+      const names = (x.breaches||[]).map(b => b.name || b).join(", ");
+      return `${x.type}: ${x.value} -> ${x.pwned ? "KENA " + names : "AMAN"}`;
+    }).join("\n");
     document.getElementById("result").style.display = "block";
     document.getElementById("result").innerHTML = `<div class="result-card">${html}</div>`;
     document.getElementById("aiRow").style.display = "block";

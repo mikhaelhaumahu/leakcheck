@@ -7,13 +7,13 @@ Personal data breach checker — cek apakah **data lo sendiri** bocor atau nggak
 
 ## Fitur
 
-| Command | Fungsi | Butuh API key |
+| Fitur | Fungsi | Butuh API key |
 |---|---|---|
-| `email <addr>` | Cek email di breach yang diketahui HIBP | ✅ (gratis) |
-| `phone <num>` | Cek nomor HP (auto-normalisasi `08xx` → `+628xx`) | ✅ (gratis) |
+| `email <addr>` | Cek email multi-sumber: **LeakCheck Public + XposedOrNot** (langsung jalan) + HIBP (opsional) | ❌ keyless |
+| `phone <num>` | Validasi dalem lokal: carrier, region, tipe nomor, format internasional + cek breach (HIBP opsional) | ❌ keyless |
 | `password <pw>` | Cek password via Pwned Passwords k-anonymity (hash lokal, pw nggak pernah dikirim) | ❌ |
-| `nik <nik>` | Validasi mendalam NIK: 16 digit, kode 34+ provinsi, decode tanggal lahir/jenis kelamin, deteksi NIK fiktif/template | ❌ |
-| `file <path>` | Batch check email + nomor + NIK dari file | ✅ untuk email/nomor |
+| `nik <nik>` | Validasi mendalam NIK: 16 digit, kode 38 provinsi, decode tanggal lahir/jenis kelamin, deteksi NIK fiktif/template | ❌ |
+| `file <path>` | Batch check email + nomor + NIK dari file | ❌ keyless |
 
 ## Install
 
@@ -32,7 +32,9 @@ python app.py
 Buka **http://localhost:8787** — ada UI lengkap:
 
 - Tab **Email / No. HP / Password / NIK / Batch File**
-- Tombol **⚙ Settings** buat simpen API key (HIBP + AI) — disimpan lokal di `settings.json`, nggak ikut ke git
+- **Email jalan tanpa API key** — dicek ke LeakCheck Public API + XposedOrNot (sumber breach publik gratis), HIBP jadi opsional
+- **Phone** — analisis lokal: carrier (Telkomsel/Indosat/dll), region, tipe nomor, link cepat (WhatsApp/Google/Telegram)
+- Tombol **⚙ Settings** buat simpen API key (HIBP opsional + AI) — disimpan lokal di `settings.json`, nggak ikut ke git
 - Tombol **✨ Analisis dengan AI** — hasil cek dikirim ke AI (Google Gemini atau OpenAI-compatible: OpenAI, DeepSeek, local, dll) buat dapetin penjelasan bahaya + langkah perbaikan
 
 Port bisa diganti: `PORT=9000 python app.py`
@@ -54,10 +56,12 @@ python leakcheck.py nik 3201012501900001
 python leakcheck.py file data.txt
 ```
 
-## Setup API key CLI (untuk email/phone di mode CLI)
+## Setup API key (opsional)
 
-1. Daftar gratis di https://haveibeenpwned.com/API/Key
-2. Set env var:
+Semua fitur inti jalan **tanpa API key**. Key hanya untuk nambah sumber:
+
+1. **HIBP** (opsional, nambah 1 sumber cek email/nomor): daftar gratis di https://haveibeenpwned.com/API/Key
+2. **AI analisis** (opsional): isi di ⚙ Settings webapp
 
 ```bash
 # Linux/macOS

@@ -2,21 +2,26 @@
 """
 leakcheck - Personal data breach checker (own data only)
 
-Subcommands:
-  email   <addr>     Check email against known breaches (HIBP API, needs key)
-  phone   <num>      Check phone number against known breaches (HIBP API, needs key)
-  password <pass>    Check password against HaveIBeenPwned Pwned Passwords (no key)
-  nik     <nik>      Deep-validate Indonesian NIK structure + region + birthdate
-  file    <path>     Batch check: emails (HIBP) + NIKs (structural) from a file
+Email checks run against multiple keyless public sources:
+  - LeakCheck Public API (no key, 1 req/s)
+  - XposedOrNot API (no key, 2 req/s)
+  - HaveIBeenPwned (optional, if HIBP_API_KEY is set)
 
-Config: set HIBP_API_KEY env var for email/phone (free key: https://haveibeenpwned.com/API/Key)
+Subcommands:
+  email    <addr>     Check email across all available sources
+  phone    <num>      Deep local phone validation + breach check (HIBP key optional)
+  password <pass>     Check password against HaveIBeenPwned Pwned Passwords (no key)
+  nik      <nik>      Deep-validate Indonesian NIK structure + region + birthdate
+  file     <path>     Batch check: emails + phones + NIKs from a file
 """
 
 import argparse
+import datetime
 import hashlib
 import os
 import re
 import sys
+import time
 import urllib.parse
 
 try:
@@ -26,8 +31,9 @@ except ImportError:
     sys.exit(1)
 
 HIBP_API = "https://haveibeenpwned.com/api/v3"
-HIBP_BREACHES = "https://haveibeenpwned.com/breaches"
 PWNED_PW_RANGE = "https://api.pwnedpasswords.com/range"
+LEAKCHECK_PUBLIC = "https://leakcheck.io/api/public"
+XON_CHECK_EMAIL = "https://api.xposedornot.com/v1/check-email"
 UA = "leakcheck-personal-tool"
 MAX_NIK_AGE_CENTURY = 100
 
@@ -47,17 +53,122 @@ PROVINCES = {
     "96": "Papua Barat Daya",
 }
 
+NUMBER_TYPES = {
+    0: "FIXED_LINE", 1: "MOBILE", 2: "FIXED_LINE_OR_MOBILE", 3: "TOLL_FREE",
+    4: "PREMIUM_RATE", 5: "SHARED_COST", 6: "VOIP", 7: "PERSONAL_NUMBER",
+    8: "PAGER", 9: "UAN", 10: "VOICEMAIL", 99: "UNKNOWN",
+}
+
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 
-def hibp_headers():
-    key = os.environ.get("HIBP_API_KEY")
-    if not key:
-        print("[!] HIBP_API_KEY not set. Get a free key at https://haveibeenpwned.com/API/Key")
-        print("    set it with:  export HIBP_API_KEY=xxxx  (Windows: setx HIBP_API_KEY xxxx)")
-        sys.exit(1)
-    return {"hibp-api-key": key, "user-agent": UA}
+# ---------------------------------------------------------------- HIBP (optional)
 
+def hibp_breaches(account, api_key=None):
+    key = api_key or os.environ.get("HIBP_API_KEY", "")
+    if not key:
+        raise ValueError("HIBP API key tidak diset")
+    r = requests.get(
+        f"{HIBP_API}/breachedaccount/{urllib.parse.quote(account)}",
+        headers={"hibp-api-key": key, "user-agent": UA},
+        params={"truncateResponse": "false"},
+        timeout=30,
+    )
+    if r.status_code == 200:
+        return [b["Name"] for b in r.json()]
+    if r.status_code == 404:
+        return []
+    if r.status_code == 429:
+        raise ValueError("HIBP rate limited")
+    r.raise_for_status()
+    return []
+
+
+# ------------------------------------------------- keyless public breach sources
+
+def leakcheck_public(query):
+    """LeakCheck Public API - no key. Returns {found, fields, sources}."""
+    r = requests.get(
+        LEAKCHECK_PUBLIC, params={"check": query},
+        headers={"user-agent": UA}, timeout=30,
+    )
+    if r.status_code == 429:
+        raise ValueError("LeakCheck rate limited (1 req/s)")
+    r.raise_for_status()
+    data = r.json()
+    if not data.get("success"):
+        raise ValueError(data.get("error", "LeakCheck error"))
+    return {
+        "found": data.get("found", 0),
+        "fields": data.get("fields", []),
+        "sources": data.get("sources", []),
+    }
+
+
+def xposedornot(email):
+    """XposedOrNot check-email - no key. Returns list of breach names."""
+    r = requests.get(
+        f"{XON_CHECK_EMAIL}/{urllib.parse.quote(email)}",
+        headers={"user-agent": UA}, timeout=30,
+    )
+    if r.status_code == 429:
+        raise ValueError("XposedOrNot rate limited")
+    if r.status_code != 200:
+        raise ValueError(f"XposedOrNot HTTP {r.status_code}")
+    data = r.json()
+    if not isinstance(data, dict) or data.get("status") != "success":
+        return []
+    flat = []
+    for group in data.get("breaches", []):
+        if isinstance(group, list):
+            flat.extend(group)
+        elif isinstance(group, str):
+            flat.append(group)
+    return flat
+
+
+def multi_check_email(addr, hibp_key=""):
+    """Check email across all available sources. Keyless sources always run."""
+    out = {"breaches": [], "providers_ok": [], "errors": [], "fields": []}
+    seen = set()
+
+    def add(name, source, date=""):
+        key = (name.lower(), source)
+        if key in seen:
+            return
+        seen.add(key)
+        out["breaches"].append({"name": name, "source": source, "date": date})
+
+    if hibp_key or os.environ.get("HIBP_API_KEY"):
+        try:
+            for n in hibp_breaches(addr, hibp_key):
+                add(n, "HIBP")
+            out["providers_ok"].append("HIBP")
+        except Exception as e:
+            out["errors"].append(f"HIBP: {e}")
+
+    try:
+        lc = leakcheck_public(addr)
+        out["providers_ok"].append("LeakCheck")
+        out["fields"] = lc.get("fields", [])
+        for s in lc.get("sources", []):
+            add(s.get("name", "?"), "LeakCheck", s.get("date", ""))
+    except Exception as e:
+        out["errors"].append(f"LeakCheck: {e}")
+
+    time.sleep(1.05)  # LeakCheck public: 1 req/s
+
+    try:
+        for n in xposedornot(addr):
+            add(n, "XposedOrNot")
+        out["providers_ok"].append("XposedOrNot")
+    except Exception as e:
+        out["errors"].append(f"XposedOrNot: {e}")
+
+    return out
+
+
+# --------------------------------------------------------------- phone helpers
 
 def normalize_phone(raw: str) -> str:
     """Normalize Indonesian numbers to E.164 (+62...)."""
@@ -71,61 +182,40 @@ def normalize_phone(raw: str) -> str:
     raise ValueError(f"Phone number looks invalid: {raw}")
 
 
-def check_hibp_account(account: str) -> list[str]:
-    url = f"{HIBP_API}/breachedaccount/{urllib.parse.quote(account)}"
-    params = {"truncateResponse": "false"}
-    r = requests.get(url, headers=hibp_headers(), params=params, timeout=30)
-    if r.status_code == 200:
-        return [b["Name"] for b in r.json()]
-    if r.status_code == 404:
-        return []
-    if r.status_code == 429:
-        print("[!] Rate limited by HIBP, wait a moment and retry.")
-        sys.exit(2)
-    r.raise_for_status()
-    return []
-
-
-def print_breaches(account: str, names: list[str]):
-    if not names:
-        print(f"  [OK]  {account} - tidak ditemukan di breach yang diketahui HIBP")
-        return
-    print(f"  [!!!] {account} - KENA di {len(names)} breach:")
-    for n in names:
-        print(f"        - {n}")
-
-
-def cmd_email(args):
-    addr = args.address.strip().lower()
-    if not EMAIL_RE.match(addr):
-        print(f"[!] Format email nggak valid: {addr}")
-        sys.exit(1)
-    print_breaches(addr, check_hibp_account(addr))
-
-
-def cmd_phone(args):
+def phone_info(e164: str) -> dict:
+    """Local deep validation via libphonenumber - no network, no key."""
     try:
-        e164 = normalize_phone(args.number)
-    except ValueError as e:
-        print(f"[!] {e}")
-        sys.exit(1)
-    print(f"  Normalized: {e164}")
-    print_breaches(e164, check_hibp_account(e164))
+        import phonenumbers as pn
+        from phonenumbers import carrier as pn_carrier
+    except ImportError:
+        return {}
+    n = pn.parse(e164, None)
+    nt = pn.number_type(n)
+    return {
+        "valid": pn.is_valid_number(n),
+        "region": pn.region_code_for_number(n) or "?",
+        "type": NUMBER_TYPES.get(int(nt), str(nt)),
+        "carrier": pn_carrier.name_for_number(n, "id") or pn_carrier.name_for_number(n, "en") or "?",
+        "national": pn.format_number(n, pn.PhoneNumberFormat.NATIONAL),
+        "international": pn.format_number(n, pn.PhoneNumberFormat.INTERNATIONAL),
+    }
 
 
-def cmd_password(args):
-    pw = args.password
-    sha1 = hashlib.sha1(pw.encode("utf-8")).hexdigest().upper()
-    prefix, suffix = sha1[:5], sha1[5:]
-    r = requests.get(f"{PWNED_PW_RANGE}/{prefix}", headers={"user-agent": UA}, timeout=30)
-    r.raise_for_status()
-    for line in r.text.splitlines():
-        h, count = line.split(":")
-        if h == suffix:
-            print(f"  [!!!] Password ini muncul {count}x di breach publik. Ganti sekarang.")
-            return
-    print("  [OK]  Password nggak ditemukan di HIBP Pwned Passwords.")
+def check_phone(raw: str, hibp_key=""):
+    e164 = normalize_phone(raw)
+    out = {"normalized": e164, "info": phone_info(e164), "breaches": [],
+           "providers_ok": [], "errors": []}
+    if hibp_key or os.environ.get("HIBP_API_KEY"):
+        try:
+            names = hibp_breaches(e164, hibp_key)
+            out["breaches"] = [{"name": n, "source": "HIBP"} for n in names]
+            out["providers_ok"].append("HIBP")
+        except Exception as e:
+            out["errors"].append(f"HIBP: {e}")
+    return out
 
+
+# ---------------------------------------------------------------- NIK validation
 
 def validate_nik(nik: str) -> dict:
     """Deep structural validation of a 16-digit Indonesian NIK."""
@@ -144,7 +234,6 @@ def validate_nik(nik: str) -> dict:
         result["info"]["kabupaten_kota_kode"] = kab_code
         result["info"]["kecamatan_kode"] = kec_code
 
-    # Birthdate: digits 7-12 = DDMMYY, month +40 = female
     dd, mm, yy = int(nik[6:8]), int(nik[8:10]), int(nik[10:12])
     gender = "Laki-laki"
     if mm > 40:
@@ -152,13 +241,11 @@ def validate_nik(nik: str) -> dict:
         gender = "Perempuan"
     result["info"]["jenis_kelamin"] = gender
 
-    current_year = int(__import__("datetime").date.today().year)
-    year_2 = yy
-    century = 1900 if year_2 > current_year % 100 else 2000
-    year = century + year_2
+    current_year = datetime.date.today().year
+    century = 1900 if yy > current_year % 100 else 2000
+    year = century + yy
 
     try:
-        import datetime
         birth = datetime.date(year, mm, dd)
         age = (datetime.date.today() - birth).days // 365
         result["info"]["tanggal_lahir"] = birth.isoformat()
@@ -170,19 +257,82 @@ def validate_nik(nik: str) -> dict:
     except ValueError:
         result["errors"].append(f"Tanggal lahir tidak valid: {dd:02d}-{mm:02d}-{year}")
 
-    # Uniqueness block: 13-14 must not be 0000
     if nik[12:14] == "0000":
         result["warnings"].append("Block unik (digit 13-14) = 0000, tidak lazim")
-
-    # Digit 15-16 are effectively random (no official checksum), but flag sequences
     if nik[14:] in ("00", "11", "99") and nik[12:14] == "00":
         result["warnings"].append("Pola digit akhir mencurigakan (template/bot-generated)")
-
-    # Repetition heuristics for fiktif detection
     if len(set(nik)) <= 3:
         result["warnings"].append("Hampir semua digit berulang - kemungkinan NIK fiktif/template")
 
     return result
+
+
+# ------------------------------------------------------------------ password
+
+def pwned_password(password):
+    sha1 = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
+    prefix, suffix = sha1[:5], sha1[5:]
+    r = requests.get(f"{PWNED_PW_RANGE}/{prefix}", headers={"user-agent": UA}, timeout=30)
+    r.raise_for_status()
+    for line in r.text.splitlines():
+        h, count = line.split(":")
+        if h == suffix:
+            return int(count)
+    return 0
+
+
+# ----------------------------------------------------------------------- CLI
+
+def print_email_result(addr, out):
+    providers = ", ".join(out["providers_ok"]) or "tidak ada"
+    if out["breaches"]:
+        print(f"  [!!!] {addr} - KENA di {len(out['breaches'])} breach (sumber: {providers}):")
+        for b in out["breaches"]:
+            date = f" ({b['date']})" if b.get("date") else ""
+            print(f"        - {b['name']} [{b['source']}]{date}")
+    else:
+        print(f"  [OK]  {addr} - tidak ditemukan (dicek: {providers})")
+    if out["fields"]:
+        print(f"  Field bocor: {', '.join(out['fields'])}")
+    for e in out["errors"]:
+        print(f"  [!] {e}")
+
+
+def cmd_email(args):
+    addr = args.address.strip().lower()
+    if not EMAIL_RE.match(addr):
+        print(f"[!] Format email nggak valid: {addr}")
+        sys.exit(1)
+    print_email_result(addr, multi_check_email(addr))
+
+
+def cmd_phone(args):
+    try:
+        out = check_phone(args.number)
+    except ValueError as e:
+        print(f"[!] {e}")
+        sys.exit(1)
+    print(f"\n=== Nomor: {out['normalized']} ===")
+    info = out.get("info") or {}
+    if info:
+        print(f"  {'valid':22}: {info['valid']}")
+        print(f"  {'region':22}: {info['region']}")
+        print(f"  {'tipe':22}: {info['type']}")
+        print(f"  {'carrier':22}: {info['carrier']}")
+        print(f"  {'format internasional':22}: {info['international']}")
+    if out["breaches"]:
+        print(f"  [!!!] KENA breach: {', '.join(b['name'] for b in out['breaches'])}")
+    else:
+        hint = " (HIBP_API_KEY belum diset - cek breach dilewati)" if not out["providers_ok"] else ""
+        print(f"  [OK]  Tidak ditemukan di breach yang dicek{hint}")
+
+
+def cmd_password(args):
+    count = pwned_password(args.password)
+    if count:
+        print(f"  [!!!] Password ini muncul {count}x di breach publik. Ganti sekarang.")
+    else:
+        print("  [OK]  Password nggak ditemukan di HIBP Pwned Passwords.")
 
 
 def cmd_nik(args):
@@ -220,19 +370,13 @@ def cmd_file(args):
                 phones.append(s)
 
     print(f"[*] Ditemukan: {len(emails)} email, {len(phones)} nomor, {len(niks)} NIK\n")
-
-    if (emails or phones) and not os.environ.get("HIBP_API_KEY"):
-        print("[!] HIBP_API_KEY belum diset - cek email & nomor dilewati, NIK tetap divalidasi.\n")
-
-    if os.environ.get("HIBP_API_KEY"):
-        for e in emails:
-            print_breaches(e, check_hibp_account(e))
-        for p in phones:
-            try:
-                e164 = normalize_phone(p)
-                print_breaches(e164, check_hibp_account(e164))
-            except ValueError as ex:
-                print(f"  [!] {ex}")
+    for e in emails:
+        print_email_result(e, multi_check_email(e))
+    for p in phones:
+        try:
+            cmd_phone(argparse.Namespace(number=p))
+        except SystemExit:
+            pass
     for n in niks:
         r = validate_nik(n)
         status = "VALID" if not r["errors"] else "TIDAK VALID"
@@ -251,11 +395,11 @@ def main():
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    pe = sub.add_parser("email", help="Cek email di breach HIBP")
+    pe = sub.add_parser("email", help="Cek email multi-sumber (keyless)")
     pe.add_argument("address")
     pe.set_defaults(func=cmd_email)
 
-    pp = sub.add_parser("phone", help="Cek nomor HP di breach HIBP")
+    pp = sub.add_parser("phone", help="Validasi mendalam nomor HP + cek breach")
     pp.add_argument("number")
     pp.set_defaults(func=cmd_phone)
 

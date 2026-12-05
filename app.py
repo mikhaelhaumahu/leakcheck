@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """leakcheck webapp - local-only breach checker with AI analysis."""
 
-import hashlib
 import json
 import os
 import re
+import time
 import urllib.parse
 
 import requests
 from flask import Flask, jsonify, render_template, request
 
-from leakcheck import EMAIL_RE, PWNED_PW_RANGE, UA, normalize_phone, validate_nik
+from leakcheck import (
+    EMAIL_RE,
+    check_phone,
+    multi_check_email,
+    pwned_password,
+    validate_nik,
+)
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -44,37 +50,6 @@ def load_settings():
 def save_settings(data):
     with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
-
-
-def hibp_breaches(account, key):
-    if not key:
-        raise ValueError("HIBP API key belum diisi - buka Settings (ikon gear).")
-    r = requests.get(
-        f"https://haveibeenpwned.com/api/v3/breachedaccount/{urllib.parse.quote(account)}",
-        headers={"hibp-api-key": key, "user-agent": UA},
-        params={"truncateResponse": "false"},
-        timeout=30,
-    )
-    if r.status_code == 200:
-        return [b["Name"] for b in r.json()]
-    if r.status_code == 404:
-        return []
-    if r.status_code == 429:
-        raise ValueError("Rate limited HIBP - tunggu sebentar lalu coba lagi.")
-    r.raise_for_status()
-    return []
-
-
-def pwned_password(password):
-    sha1 = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
-    prefix, suffix = sha1[:5], sha1[5:]
-    r = requests.get(f"{PWNED_PW_RANGE}/{prefix}", headers={"user-agent": UA}, timeout=30)
-    r.raise_for_status()
-    for line in r.text.splitlines():
-        h, count = line.split(":")
-        if h == suffix:
-            return int(count)
-    return 0
 
 
 def call_ai(prompt, settings):
@@ -146,13 +121,25 @@ def check():
             addr = value.lower()
             if not EMAIL_RE.match(addr):
                 raise ValueError("Format email nggak valid.")
-            names = hibp_breaches(addr, settings["hibp_key"])
-            result.update(pwned=bool(names), breaches=names)
+            out = multi_check_email(addr, settings["hibp_key"])
+            result.update(
+                pwned=bool(out["breaches"]),
+                breaches=out["breaches"],
+                providers_ok=out["providers_ok"],
+                source_errors=out["errors"],
+                fields=out["fields"],
+            )
 
         elif kind == "phone":
-            e164 = normalize_phone(value)
-            names = hibp_breaches(e164, settings["hibp_key"])
-            result.update(normalized=e164, pwned=bool(names), breaches=names)
+            out = check_phone(value, settings["hibp_key"])
+            result.update(
+                normalized=out["normalized"],
+                info=out["info"],
+                pwned=bool(out["breaches"]),
+                breaches=out["breaches"],
+                providers_ok=out["providers_ok"],
+                source_errors=out["errors"],
+            )
 
         elif kind == "password":
             count = pwned_password(value)
@@ -197,18 +184,25 @@ def check_file():
             phones.append(s)
 
     results = []
-    has_key = bool(settings["hibp_key"])
     for e in emails:
         try:
-            names = hibp_breaches(e, settings["hibp_key"])
-            results.append({"type": "email", "value": e, "pwned": bool(names), "breaches": names})
-        except ValueError as ex:
+            out = multi_check_email(e, settings["hibp_key"])
+            results.append({
+                "type": "email", "value": e, "pwned": bool(out["breaches"]),
+                "breaches": out["breaches"], "providers_ok": out["providers_ok"],
+                "source_errors": out["errors"], "fields": out["fields"],
+            })
+        except Exception as ex:
             results.append({"type": "email", "value": e, "error": str(ex)})
+        time.sleep(0.2)
     for p in phones:
         try:
-            e164 = normalize_phone(p)
-            names = hibp_breaches(e164, settings["hibp_key"])
-            results.append({"type": "phone", "value": e164, "pwned": bool(names), "breaches": names})
+            out = check_phone(p, settings["hibp_key"])
+            results.append({
+                "type": "phone", "value": out["normalized"], "info": out["info"],
+                "pwned": bool(out["breaches"]), "breaches": out["breaches"],
+                "providers_ok": out["providers_ok"], "source_errors": out["errors"],
+            })
         except Exception as ex:
             results.append({"type": "phone", "value": p, "error": str(ex)})
     for n in niks:
@@ -218,11 +212,7 @@ def check_file():
             "info": r["info"], "errors": r["errors"], "warnings": r["warnings"],
         })
 
-    return jsonify({
-        "ok": True,
-        "skipped_hibp": (len(emails) + len(phones)) > 0 and not has_key,
-        "results": results,
-    })
+    return jsonify({"ok": True, "results": results})
 
 
 @app.post("/api/ai")
