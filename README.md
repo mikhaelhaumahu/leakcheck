@@ -18,12 +18,43 @@ Personal data breach checker — cek apakah **data lo sendiri** bocor atau nggak
 ## Install
 
 ```bash
-git clone https://github.com/<lo>/leakcheck.git
+git clone https://github.com/mikhaelhaumahu/leakcheck.git
 cd leakcheck
 pip install -r requirements.txt
 ```
 
-## Setup API key (untuk email/phone)
+## Web App (recommended)
+
+```bash
+python app.py
+```
+
+Buka **http://localhost:8787** — ada UI lengkap:
+
+- Tab **Email / No. HP / Password / NIK / Batch File**
+- Tombol **⚙ Settings** buat simpen API key (HIBP + AI) — disimpan lokal di `settings.json`, nggak ikut ke git
+- Tombol **✨ Analisis dengan AI** — hasil cek dikirim ke AI (Google Gemini atau OpenAI-compatible: OpenAI, DeepSeek, local, dll) buat dapetin penjelasan bahaya + langkah perbaikan
+
+Port bisa diganti: `PORT=9000 python app.py`
+
+### Setup AI di Settings
+
+| Provider | API Key | Model default |
+|---|---|---|
+| Google Gemini | aistudio.google.com (gratis) | `gemini-2.5-flash` |
+| OpenAI-compatible | key provider lo | `gpt-4o-mini` / `deepseek-chat` / dll + Base URL |
+
+## CLI
+
+```bash
+python leakcheck.py email lo@email.com
+python leakcheck.py phone 08123456789
+python leakcheck.py password "password-lo"
+python leakcheck.py nik 3201012501900001
+python leakcheck.py file data.txt
+```
+
+## Setup API key CLI (untuk email/phone di mode CLI)
 
 1. Daftar gratis di https://haveibeenpwned.com/API/Key
 2. Set env var:
@@ -36,24 +67,7 @@ export HIBP_API_KEY=xxxxx
 setx HIBP_API_KEY xxxxx
 ```
 
-## Contoh pemakaian
-
-```bash
-# Cek email
-python leakcheck.py email lo@email.com
-
-# Cek nomor HP
-python leakcheck.py phone 08123456789
-
-# Cek password (aman: cuma 5 digit hash pertama yang dikirim ke server)
-python leakcheck.py password "password-lo"
-
-# Validasi NIK (NIK lo sendiri / dari dokumen resmi lo)
-python leakcheck.py nik 3201012501900001
-
-# Batch dari file, satu entri per baris
-python leakcheck.py file data.txt
-```
+> Di mode web app, key cukup dimasukkan lewat tombol ⚙ Settings.
 
 ## NIK validation — apa yang dicek
 

@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>leakcheck</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e;
+    --green: #3fb950; --red: #f85149; --amber: #d29922;
+    --blue: #58a6ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+    padding: 40px 16px;
+  }
+  .container { width: 100%; max-width: 760px; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  h1 { font-size: 28px; letter-spacing: -0.5px; }
+  h1 span { color: var(--blue); }
+  .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
+  .gear {
+    background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+    border-radius: 8px; width: 38px; height: 38px; font-size: 17px; cursor: pointer;
+  }
+  .gear:hover { color: var(--text); border-color: var(--blue); }
+  .tabs { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+  .tab {
+    background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+    padding: 8px 16px; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 600;
+  }
+  .tab.active { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 20px;
+  }
+  .inputrow { display: flex; gap: 10px; }
+  input[type=text], input[type=password], input[type=number], select {
+    flex: 1; background: var(--bg); border: 1px solid var(--border); color: var(--text);
+    padding: 11px 14px; border-radius: 8px; font-size: 15px; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--blue); }
+  button.primary {
+    background: var(--green); border: none; color: #04120a; font-weight: 700;
+    padding: 11px 22px; border-radius: 8px; cursor: pointer; font-size: 15px;
+  }
+  button.primary:hover { filter: brightness(1.1); }
+  button.primary:disabled { opacity: 0.5; cursor: wait; }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 10px; }
+  #result { margin-top: 16px; display: none; }
+  .result-card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 18px 20px; font-size: 14px; line-height: 1.6;
+  }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 20px; font-size: 12px; font-weight: 700; }
+  .badge.ok { background: rgba(63,185,80,.15); color: var(--green); }
+  .badge.bad { background: rgba(248,81,73,.15); color: var(--red); }
+  .badge.warn { background: rgba(210,153,34,.15); color: var(--amber); }
+  .breach-list { margin: 8px 0 0 18px; color: var(--muted); }
+  .breach-list li { margin-bottom: 2px; }
+  .kv { color: var(--muted); }
+  .kv b { color: var(--text); font-weight: 600; }
+  .airow { margin-top: 14px; display: none; }
+  .ai-btn {
+    background: linear-gradient(135deg, #7c3aed, #2563eb); border: none; color: #fff;
+    font-weight: 700; padding: 10px 18px; border-radius: 8px; cursor: pointer; font-size: 14px;
+  }
+  .ai-btn:disabled { opacity: 0.5; cursor: wait; }
+  #aiOut {
+    margin-top: 14px; background: #0a0e14; border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px 18px; font-size: 14px; line-height: 1.7; display: none;
+    white-space: pre-wrap;
+  }
+  /* modal */
+  .overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none;
+    align-items: center; justify-content: center; z-index: 50; padding: 16px;
+  }
+  .overlay.show { display: flex; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 26px; width: 100%; max-width: 460px; max-height: 90vh; overflow-y: auto; }
+  .modal h2 { font-size: 18px; margin-bottom: 18px; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+  .field input, .field select { width: 100%; }
+  .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
+  .ghost { background: transparent; border: 1px solid var(--border); color: var(--text);
+    padding: 10px 18px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  #toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+    background: #1f6feb; color: #fff; padding: 10px 22px; border-radius: 8px;
+    font-size: 14px; font-weight: 600; display: none; z-index: 99;
+  }
+  .filelabel {
+    display: inline-block; background: var(--bg); border: 1px dashed var(--border);
+    padding: 11px 16px; border-radius: 8px; cursor: pointer; font-size: 14px; color: var(--muted);
+  }
+  table.batch { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  table.batch td, table.batch th { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+  table.batch th { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>leak<span>check</span></h1>
+    <button class="gear" onclick="openSettings()" title="Settings">⚙</button>
+  </header>
+  <div class="subtitle">Cek apakah data lo bocor. Local-only — semua key disimpan di mesin lo.</div>
+
+  <div class="tabs">
+    <div class="tab active" data-tab="email">Email</div>
+    <div class="tab" data-tab="phone">No. HP</div>
+    <div class="tab" data-tab="password">Password</div>
+    <div class="tab" data-tab="nik">NIK</div>
+    <div class="tab" data-tab="file">Batch File</div>
+  </div>
+
+  <div class="card">
+    <div class="inputrow" id="rowText">
+      <input type="text" id="mainInput" placeholder="lo@email.com" autocomplete="off">
+      <button class="primary" id="checkBtn" onclick="doCheck()">Cek</button>
+    </div>
+    <div class="inputrow" id="rowFile" style="display:none">
+      <label class="filelabel">
+        Pilih file (email / nomor / NIK per baris)
+        <input type="file" id="fileInput" accept=".txt,.csv" style="display:none" onchange="doFile()">
+      </label>
+      <button class="primary" onclick="document.getElementById('fileInput').click()">Upload & Cek</button>
+    </div>
+    <div class="hint" id="hint"></div>
+  </div>
+
+  <div id="result"></div>
+  <div class="airow" id="aiRow">
+    <button class="ai-btn" id="aiBtn" onclick="doAI()">✨ Analisis dengan AI</button>
+  </div>
+  <div id="aiOut"></div>
+</div>
+
+<!-- Settings modal -->
+<div class="overlay" id="overlay">
+  <div class="modal">
+    <h2>⚙ Settings</h2>
+    <div class="field">
+      <label>HIBP API Key (untuk cek email & nomor HP)</label>
+      <input type="password" id="sHibp" placeholder="haveibeenpwned.com/API/Key">
+    </div>
+    <div class="field">
+      <label>AI Provider</label>
+      <select id="sProvider" onchange="providerChanged()">
+        <option value="gemini">Google Gemini</option>
+        <option value="openai">OpenAI-compatible (OpenAI / DeepSeek / local / dll)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>AI API Key</label>
+      <input type="password" id="sAiKey" placeholder="AIza... / sk-...">
+    </div>
+    <div class="field">
+      <label>Model <span style="color:var(--muted);font-weight:400">(kosongin = default)</span></label>
+      <input type="text" id="sModel" placeholder="gemini-2.5-flash">
+    </div>
+    <div class="field" id="baseField">
+      <label>Base URL <span style="color:var(--muted);font-weight:400">(khusus OpenAI-compatible)</span></label>
+      <input type="text" id="sBase" placeholder="https://api.openai.com/v1">
+    </div>
+    <div class="modal-actions">
+      <button class="ghost" onclick="closeSettings()">Batal</button>
+      <button class="primary" onclick="saveSettings()">Simpan</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+let currentTab = "email";
+let lastResultText = "";
+
+const placeholders = {
+  email: "lo@email.com",
+  phone: "08123456789",
+  password: "password-lo",
+  nik: "3201012501900001"
+};
+const hints = {
+  email: "Butuh HIBP API key (Settings ⚙) — gratis di haveibeenpwned.com/API/Key",
+  phone: "Format bebas (08xx / 62xx), otomatis dinormalisasi. Butuh HIBP API key.",
+  password: "Aman: cuma 5 digit hash pertama yang dikirim ke HIBP, password utuh nggak pernah keluar dari mesin lo.",
+  nik: "Validasi struktur 16 digit, kode wilayah 38 provinsi, decode ttl & jenis kelamin, deteksi NIK fiktif.",
+  file: "Satu entri per baris: email, nomor HP, atau NIK 16 digit. Bisa campur."
+};
+
+document.querySelectorAll(".tab").forEach(t => {
+  t.onclick = () => {
+    document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+    t.classList.add("active");
+    currentTab = t.dataset.tab;
+    const isFile = currentTab === "file";
+    document.getElementById("rowText").style.display = isFile ? "none" : "flex";
+    document.getElementById("rowFile").style.display = isFile ? "flex" : "none";
+    document.getElementById("mainInput").placeholder = placeholders[currentTab] || "";
+    document.getElementById("hint").textContent = hints[currentTab] || "";
+    document.getElementById("result").style.display = "none";
+    document.getElementById("aiRow").style.display = "none";
+    document.getElementById("aiOut").style.display = "none";
+  };
+});
+document.getElementById("mainInput").addEventListener("keydown", e => {
+  if (e.key === "Enter") doCheck();
+});
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.style.display = "block";
+  setTimeout(() => t.style.display = "none", 2600);
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+}
+
+async function doCheck() {
+  const val = document.getElementById("mainInput").value.trim();
+  if (!val) return toast("Isi dulu inputnya.");
+  const btn = document.getElementById("checkBtn");
+  btn.disabled = true; btn.textContent = "Cek...";
+  try {
+    const r = await fetch("/api/check", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({type: currentTab, value: val})
+    });
+    const j = await r.json();
+    if (!j.ok) { showError(j.error); return; }
+    renderResult(j.result);
+  } catch (e) { showError("Network error: " + e); }
+  finally { btn.disabled = false; btn.textContent = "Cek"; }
+}
+
+function showError(msg) {
+  document.getElementById("result").style.display = "block";
+  document.getElementById("result").innerHTML =
+    `<div class="result-card" style="border-color:var(--red)">
+       <span class="badge bad">ERROR</span> ${esc(msg)}
+     </div>`;
+  document.getElementById("aiRow").style.display = "none";
+}
+
+function renderResult(r) {
+  let html = "", plain = "";
+  if (r.type === "email" || r.type === "phone") {
+    const label = r.type === "email" ? "Email" : "Nomor HP";
+    const target = r.normalized || r.value;
+    if (r.pwned) {
+      html = `<span class="badge bad">KENA</span>
+        <b>${esc(target)}</b> ditemukan di <b>${r.breaches.length}</b> breach:
+        <ul class="breach-list">${r.breaches.map(b => `<li>${esc(b)}</li>`).join("")}</ul>`;
+      plain = `${label}: ${target}\nStatus: KENA ${r.breaches.length} breach\nBreach: ${r.breaches.join(", ")}`;
+    } else {
+      html = `<span class="badge ok">AMAN</span> <b>${esc(target)}</b> — tidak ditemukan di breach yang diketahui HIBP.`;
+      plain = `${label}: ${target}\nStatus: tidak ditemukan di breach HIBP`;
+    }
+  } else if (r.type === "password") {
+    if (r.pwned) {
+      html = `<span class="badge bad">BOCOR</span> Password ini muncul <b>${r.count.toLocaleString()}x</b> di breach publik. Ganti sekarang.`;
+      plain = `Password: [redacted]\nStatus: BOCOR, muncul ${r.count}x di breach publik`;
+    } else {
+      html = `<span class="badge ok">AMAN</span> Password tidak ditemukan di HIBP Pwned Passwords.`;
+      plain = `Password: [redacted]\nStatus: tidak ditemukan di Pwned Passwords`;
+    }
+  } else if (r.type === "nik") {
+    const i = r.info || {};
+    let rows = "";
+    if (i.provinsi) rows += `<div class="kv">Provinsi: <b>${esc(i.provinsi)}</b> &nbsp; Kode kab: <b>${esc(i.kabupaten_kota_kode||"-")}</b> &nbsp; Kode kec: <b>${esc(i.kecamatan_kode||"-")}</b></div>`;
+    if (i.tanggal_lahir) rows += `<div class="kv">Tanggal lahir: <b>${esc(i.tanggal_lahir)}</b> (${esc(i.umur||"?")} th) &nbsp; Jenis kelamin: <b>${esc(i.jenis_kelamin||"-")}</b></div>`;
+    const badge = r.valid ? `<span class="badge ok">VALID</span>` : `<span class="badge bad">TIDAK VALID</span>`;
+    let extra = "";
+    if (r.errors.length) extra += r.errors.map(e => `<div class="kv" style="color:var(--red)">✕ ${esc(e)}</div>`).join("");
+    if (r.warnings.length) extra += r.warnings.map(w => `<div class="kv" style="color:var(--amber)">⚠ ${esc(w)}</div>`).join("");
+    html = `${badge} <b>${esc(r.value)}</b>${rows ? "<br>" + rows : ""}${extra}
+      <div class="hint" style="margin-top:8px">Catatan: verifikasi struktur + wilayah saja, bukan cek ke Dukcapil.</div>`;
+    plain = `NIK: ${r.value}\nStatus: ${r.valid ? "struktur VALID" : "TIDAK VALID"}\nProvinsi: ${i.provinsi||"-"}\nLahir: ${i.tanggal_lahir||"-"} (${i.jenis_kelamin||"-"}), umur ${i.umur||"?"} th\nErrors: ${(r.errors||[]).join("; ")||"-"}\nWarnings: ${(r.warnings||[]).join("; ")||"-"}`;
+  }
+  lastResultText = plain;
+  document.getElementById("result").style.display = "block";
+  document.getElementById("result").innerHTML = `<div class="result-card">${html}</div>`;
+  document.getElementById("aiRow").style.display = "block";
+}
+
+async function doFile() {
+  const f = document.getElementById("fileInput").files[0];
+  if (!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  try {
+    const r = await fetch("/api/file", {method: "POST", body: fd});
+    const j = await r.json();
+    if (!j.ok) { showError(j.error); return; }
+    let rows = j.results.map(x => {
+      let status, detail = "";
+      if (x.type === "nik") {
+        status = x.valid ? `<span class="badge ok">VALID</span>` : `<span class="badge bad">INVALID</span>`;
+        detail = `${esc(x.info?.provinsi || "")} ${esc(x.info?.tanggal_lahir || "")}`;
+      } else {
+        status = x.error ? `<span class="badge warn">ERR</span>`
+          : x.pwned ? `<span class="badge bad">KENA</span>` : `<span class="badge ok">AMAN</span>`;
+        detail = x.error ? esc(x.error)
+          : x.pwned ? esc((x.breaches||[]).join(", ")) : "";
+      }
+      return `<tr><td>${x.type.toUpperCase()}</td><td>${esc(x.value)}</td><td>${status}</td><td>${detail}</td></tr>`;
+    }).join("");
+    let html = `<b>Hasil batch: ${j.results.length} entri</b>`;
+    if (j.skipped_hibp) html += `<div class="hint" style="color:var(--amber)">⚠ HIBP API key belum diisi — cek email/nomor dilewati, NIK tetap divalidasi.</div>`;
+    html += `<table class="batch"><tr><th>Tipe</th><th>Nilai</th><th>Status</th><th>Detail</th></tr>${rows}</table>`;
+    lastResultText = j.results.map(x =>
+      `${x.type}: ${x.value} -> ${x.error ? "error: " + x.error : (x.valid !== undefined ? (x.valid ? "VALID " + (x.info?.provinsi||"") : "INVALID") : (x.pwned ? "KENA " + (x.breaches||[]).join(", ") : "AMAN"))}`
+    ).join("\n");
+    document.getElementById("result").style.display = "block";
+    document.getElementById("result").innerHTML = `<div class="result-card">${html}</div>`;
+    document.getElementById("aiRow").style.display = "block";
+  } catch (e) { showError("Network error: " + e); }
+}
+
+async function doAI() {
+  const btn = document.getElementById("aiBtn");
+  btn.disabled = true; btn.textContent = "Menganalisis...";
+  const out = document.getElementById("aiOut");
+  out.style.display = "block"; out.textContent = "Berpikir...";
+  try {
+    const r = await fetch("/api/ai", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({data: lastResultText})
+    });
+    const j = await r.json();
+    out.textContent = j.ok ? j.reply : "Error: " + j.error;
+  } catch (e) { out.textContent = "Network error: " + e; }
+  finally { btn.disabled = false; btn.textContent = "✨ Analisis dengan AI"; }
+}
+
+/* ---- settings ---- */
+async function openSettings() {
+  const s = await (await fetch("/api/settings")).json();
+  document.getElementById("sHibp").value = s.hibp_key || "";
+  document.getElementById("sProvider").value = s.ai_provider || "gemini";
+  document.getElementById("sAiKey").value = s.ai_key || "";
+  document.getElementById("sModel").value = s.ai_model || "";
+  document.getElementById("sBase").value = s.ai_base || "";
+  providerChanged();
+  document.getElementById("overlay").classList.add("show");
+}
+function closeSettings() { document.getElementById("overlay").classList.remove("show"); }
+function providerChanged() {
+  const p = document.getElementById("sProvider").value;
+  document.getElementById("baseField").style.display = p === "openai" ? "block" : "none";
+  document.getElementById("sModel").placeholder =
+    p === "gemini" ? "gemini-2.5-flash" : "gpt-4o-mini / deepseek-chat / dll";
+}
+async function saveSettings() {
+  const payload = {
+    hibp_key: document.getElementById("sHibp").value.trim(),
+    ai_provider: document.getElementById("sProvider").value,
+    ai_key: document.getElementById("sAiKey").value.trim(),
+    ai_model: document.getElementById("sModel").value.trim(),
+    ai_base: document.getElementById("sBase").value.trim()
+  };
+  const r = await fetch("/api/settings", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(payload)
+  });
+  if ((await r.json()).ok) { closeSettings(); toast("Settings tersimpan (lokal)."); }
+}
+
+document.getElementById("hint").textContent = hints.email;
+</script>
+</body>
+</html>
